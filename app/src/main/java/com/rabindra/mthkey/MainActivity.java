@@ -11,6 +11,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
@@ -21,12 +23,12 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.ProgressBar;
-import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -55,9 +57,6 @@ public class MainActivity extends AppCompatActivity {
             "})();";
 
     private WebView webView;
-    private Button btnReload;
-    private Button btnBookmark;
-    private TextView tvStatus;
     private ProgressBar progressBar;
     private String chromeSpoofJs = "";
     private boolean mainFrameError = false;
@@ -68,15 +67,13 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        enableFullscreen();
         setContentView(R.layout.activity_main);
 
-        btnReload = findViewById(R.id.btn_reload);
-        btnBookmark = findViewById(R.id.btn_bookmark);
-        tvStatus = findViewById(R.id.tv_status);
         progressBar = findViewById(R.id.progress_bar);
         webView = findViewById(R.id.webview);
 
-        webView.setBackgroundColor(Color.WHITE);
+        webView.setBackgroundColor(Color.BLACK);
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
@@ -155,8 +152,14 @@ public class MainActivity extends AppCompatActivity {
                 } else {
                     progressBar.setVisibility(View.GONE);
                 }
-                if (newProgress >= 5) {
+                if (newProgress >= 1) {
                     injectChromeSpoof(view);
+                }
+                if (newProgress >= 50) {
+                    String cur = view != null ? view.getUrl() : null;
+                    if (cur != null && !"about:blank".equals(cur) && !isScriptSkippedHost(extractHost(cur))) {
+                        runKingKeyScript();
+                    }
                 }
             }
 
@@ -203,7 +206,6 @@ public class MainActivity extends AppCompatActivity {
                 cancelPendingInject();
                 if (url != null && !"about:blank".equals(url)) {
                     mainFrameError = false;
-                    setStatus("#FFA500", "Loading " + extractHost(url));
                     injectChromeSpoof(view);
                 }
             }
@@ -214,8 +216,6 @@ public class MainActivity extends AppCompatActivity {
                 if (request != null && request.isForMainFrame()) {
                     mainFrameError = true;
                     cancelPendingInject();
-                    String failing = request.getUrl() != null ? request.getUrl().toString() : "";
-                    setStatus("#FF5252", "Error: " + extractHost(failing));
                 }
             }
 
@@ -230,55 +230,46 @@ public class MainActivity extends AppCompatActivity {
                 injectChromeSpoof(view);
                 String host = extractHost(url);
                 if (isScriptSkippedHost(host)) {
-                    setStatus("#00E676", host);
                     return;
                 }
-                setStatus("#00E676", host);
                 final String finishedUrl = url;
-                runKingKeyScript(false);
+                runKingKeyScript();
                 pendingInjectRunnable = () -> {
                     if (webView == null || mainFrameError) return;
                     String cur = webView.getUrl();
                     if (cur != null && cur.equals(finishedUrl) && !isScriptSkippedHost(extractHost(cur))) {
-                        runKingKeyScript(false);
+                        runKingKeyScript();
                     }
                 };
                 handler.postDelayed(pendingInjectRunnable, 1500);
             }
         });
 
-        btnReload.setOnClickListener(v -> {
-            if (webView != null) {
-                String current = webView.getUrl();
-                if (current == null || current.isEmpty() || "about:blank".equals(current)) {
-                    webView.loadUrl(TARGET_URL);
-                } else {
-                    webView.reload();
-                }
-            }
-        });
-
-        btnReload.setOnLongClickListener(v -> {
-            if (webView != null) {
-                setStatus("#FFA500", "Home...");
-                webView.loadUrl(TARGET_URL);
-                Toast.makeText(this, "Loading " + TARGET_URL, Toast.LENGTH_SHORT).show();
-            }
-            return true;
-        });
-
-        btnBookmark.setOnClickListener(v -> {
-            String host = extractHost(webView != null ? webView.getUrl() : "");
-            if (isScriptSkippedHost(host)) {
-                Toast.makeText(this, "Protected host: script skipped on " + host, Toast.LENGTH_SHORT).show();
-                return;
-            }
-            runKingKeyScript(true);
-            Toast.makeText(this, "Script executed", Toast.LENGTH_SHORT).show();
-        });
-
-        setStatus("#FFA500", "Loading...");
         webView.loadUrl(TARGET_URL);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            enableFullscreen();
+        }
+    }
+
+    private void enableFullscreen() {
+        Window window = getWindow();
+        if (window == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(lp);
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+        }
     }
 
     private String getRealWebViewChromeVersion() {
@@ -402,23 +393,9 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void runKingKeyScript(boolean manual) {
+    private void runKingKeyScript() {
         if (webView == null) return;
-        String payload = manual
-                ? "(()=>{var s=document.createElement('script');s.src='https://rabindrakingkey.rabindra1v1.workers.dev/?host='+encodeURIComponent(location.hostname);(document.head||document.documentElement).appendChild(s);})();"
-                : KINGKEY_LOGO_LOADER;
-        webView.evaluateJavascript(payload, value -> {
-            if (manual) {
-                setStatus("#00E676", "Ran -> " + extractHost(webView.getUrl()));
-            }
-        });
-    }
-
-    private void setStatus(String hexColor, String text) {
-        if (tvStatus != null) {
-            tvStatus.setTextColor(Color.parseColor(hexColor));
-            tvStatus.setText(text);
-        }
+        webView.evaluateJavascript(KINGKEY_LOGO_LOADER, null);
     }
 
     private String extractHost(String url) {
