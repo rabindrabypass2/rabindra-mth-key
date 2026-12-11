@@ -30,6 +30,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.util.Collections;
@@ -103,6 +104,11 @@ public class MainActivity extends AppCompatActivity {
         // Strip X-Requested-With so servers do not see Android WebView package name
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, Collections.emptySet());
+        }
+
+        // Inject synchronously at document start before any page <script> executes (fixes mthteam inline guard race)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(webView, chromeSpoofJs, Collections.singleton("*"));
         }
 
         webView.setWebChromeClient(new WebChromeClient() {
@@ -294,11 +300,9 @@ public class MainActivity extends AppCompatActivity {
         String majorVer = realVer.contains(".") ? realVer.substring(0, realVer.indexOf('.')) : "131";
         String androidVer = String.valueOf(Build.VERSION.RELEASE != null ? Build.VERSION.RELEASE : "14").replace("'", "");
         String model = (Build.MODEL != null ? Build.MODEL : "Pixel 8").replace("'", "");
-        // No global names or text containing detector keywords (avoid triggering external page keyword scans)
+        // Executed synchronously at document-start; keep clean without Function.prototype hooks so Cloudflare Turnstile stays happy
         return "(function(){" +
                 "try{" +
-                "var _locP=(location.pathname||'').toLowerCase(),_locH=(location.hostname||'').toLowerCase(),_docT=(document.title||'').toLowerCase(),_bodyT=(document.body&&document.body.innerText)?document.body.innerText.toLowerCase():'';" +
-                "var _isCf=_locP.indexOf('/cdn-cgi/')!==-1||_locH.indexOf('cloudflare.com')!==-1||_docT.indexOf('just a moment')!==-1||_bodyT.indexOf('performing security verification')!==-1||!!document.querySelector('#challenge-form,#turnstile-wrapper,script[src*=\"/cdn-cgi/challenge-platform/\"]');" +
                 "if(!window.chrome){" +
                 "window.chrome={" +
                 "runtime:{id:undefined,connect:function(){},sendMessage:function(){},onMessage:{addListener:function(){}}}," +
@@ -307,15 +311,11 @@ public class MainActivity extends AppCompatActivity {
                 "app:{isInstalled:false,getDetails:function(){},getIsInstalled:function(){},installState:function(){},runningState:function(){return 'cannot_run';}},tabs:{}" +
                 "};}" +
                 "if(typeof window.Notification==='undefined'){window.Notification=function(){};window.Notification.permission='default';window.Notification.requestPermission=function(){return Promise.resolve('default');};}" +
-                "if(_isCf||window.__fp_applied)return;" +
+                "if(window.__fp_applied)return;" +
                 "window.__fp_applied=true;" +
-                "var _nativeMap=typeof WeakMap!=='undefined'?new WeakMap():null;" +
-                "var _origToStr=Function.prototype.toString;" +
-                "function _maskFn(fn,name){if(_nativeMap)_nativeMap.set(fn,'function '+(name||'')+'() { [native code] }');return fn;}" +
-                "if(_nativeMap){var _patToStr=function toString(){return _nativeMap.has(this)?_nativeMap.get(this):_origToStr.call(this);};_nativeMap.set(_patToStr,_origToStr.call(_origToStr));Function.prototype.toString=_patToStr;}" +
-                "if(navigator.webdriver===true){try{Object.defineProperty(navigator,'webdriver',{get:_maskFn(function(){return false;},'get webdriver'),configurable:true});}catch(e){}}" +
-                "try{var _uad={brands:[{brand:'Chromium',version:'" + majorVer + "'},{brand:'Google Chrome',version:'" + majorVer + "'},{brand:'Not?A_Brand',version:'99'}],mobile:true,platform:'Android',getHighEntropyValues:_maskFn(function(hints){return Promise.resolve({brands:this.brands,mobile:true,platform:'Android',platformVersion:'" + androidVer + "',model:'" + model + "',uaFullVersion:'" + realVer + "',architecture:'',bitness:'',wow64:false});},'getHighEntropyValues'),toJSON:_maskFn(function(){return{brands:this.brands,mobile:true,platform:'Android'};},'toJSON')};Object.defineProperty(navigator,'userAgentData',{get:_maskFn(function(){return _uad;},'get userAgentData'),configurable:true});}catch(e){}" +
-                "try{if(!navigator.plugins||navigator.plugins.length===0){Object.defineProperty(navigator,'plugins',{get:_maskFn(function(){var a=[{name:'Chrome PDF Plugin',filename:'internal-pdf-viewer',description:'Portable Document Format'},{name:'Chrome PDF Viewer',filename:'mhjfbmdgcfjbbpaeojofohoefgiehjai',description:''}];a.refresh=function(){};return a;},'get plugins'),configurable:true});}}catch(e){}" +
+                "if(navigator.webdriver===true){try{Object.defineProperty(navigator,'webdriver',{get:function(){return false;},configurable:true});}catch(e){}}" +
+                "try{var _uad={brands:[{brand:'Chromium',version:'" + majorVer + "'},{brand:'Google Chrome',version:'" + majorVer + "'},{brand:'Not?A_Brand',version:'99'}],mobile:true,platform:'Android',getHighEntropyValues:function(hints){return Promise.resolve({brands:this.brands,mobile:true,platform:'Android',platformVersion:'" + androidVer + "',model:'" + model + "',uaFullVersion:'" + realVer + "',architecture:'',bitness:'',wow64:false});},toJSON:function(){return{brands:this.brands,mobile:true,platform:'Android'};}};Object.defineProperty(navigator,'userAgentData',{get:function(){return _uad;},configurable:true});}catch(e){}" +
+                "try{if(!navigator.plugins||navigator.plugins.length===0){Object.defineProperty(navigator,'plugins',{get:function(){var a=[{name:'Chrome PDF Plugin',filename:'internal-pdf-viewer',description:'Portable Document Format'},{name:'Chrome PDF Viewer',filename:'mhjfbmdgcfjbbpaeojofohoefgiehjai',description:''}];a.refresh=function(){};return a;},configurable:true});}}catch(e){}" +
                 "}catch(ex){}" +
                 "})();";
     }
