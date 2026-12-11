@@ -1,18 +1,25 @@
 package com.rabindra.mthkey;
 
 import android.annotation.SuppressLint;
+import android.app.Dialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.AlphaAnimation;
+import android.view.animation.Animation;
 import android.webkit.CookieManager;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
@@ -23,7 +30,11 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
@@ -41,6 +52,10 @@ import java.util.regex.Pattern;
 public class MainActivity extends AppCompatActivity {
 
     private static final String TARGET_URL = "https://mthteam.com/getkey";
+    private static final String[] TELEGRAM_CHANNEL_URLS = new String[]{
+            "https://t.me/RABINDRABYPASS",
+            "https://t.me/RABINDRABYPASSOFC"
+    };
 
     // Bookmarklet loader for King Key with logo worker
     private static final String KINGKEY_LOGO_LOADER =
@@ -59,6 +74,15 @@ public class MainActivity extends AppCompatActivity {
 
     private WebView webView;
     private ProgressBar progressBar;
+    private LinearLayout lockOverlay;
+    private Dialog gateDialog;
+    private TextView tvDialogTitle;
+    private Button[] joinButtons;
+    private Button btnDialogUnlock;
+    private Button btnDialogExit;
+
+    private final boolean[] hasClickedJoin = new boolean[TELEGRAM_CHANNEL_URLS.length];
+    private boolean isUnlocked = false;
     private String chromeSpoofJs = "";
     private boolean mainFrameError = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -73,7 +97,9 @@ public class MainActivity extends AppCompatActivity {
 
         progressBar = findViewById(R.id.progress_bar);
         webView = findViewById(R.id.webview);
+        lockOverlay = findViewById(R.id.lock_overlay);
 
+        resetGateState();
         webView.setBackgroundColor(Color.BLACK);
 
         CookieManager cookieManager = CookieManager.getInstance();
@@ -251,7 +277,149 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        webView.loadUrl(TARGET_URL);
+        showMandatoryTelegramDialog();
+    }
+
+    private void resetGateState() {
+        isUnlocked = false;
+        for (int i = 0; i < hasClickedJoin.length; i++) {
+            hasClickedJoin[i] = false;
+        }
+    }
+
+    private void showMandatoryTelegramDialog() {
+        isUnlocked = false;
+        if (webView != null) {
+            webView.setVisibility(View.GONE);
+        }
+        if (lockOverlay != null) {
+            lockOverlay.setVisibility(View.VISIBLE);
+        }
+        if (gateDialog != null && gateDialog.isShowing()) {
+            return;
+        }
+
+        gateDialog = new Dialog(this);
+        gateDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        gateDialog.setContentView(R.layout.dialog_telegram_gate);
+        gateDialog.setCancelable(false);
+        gateDialog.setCanceledOnTouchOutside(false);
+
+        Window dialogWindow = gateDialog.getWindow();
+        if (dialogWindow != null) {
+            dialogWindow.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88);
+            dialogWindow.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+
+        tvDialogTitle = gateDialog.findViewById(R.id.tvDialogTitle);
+        joinButtons = new Button[]{
+                gateDialog.findViewById(R.id.btnDialogJoin1),
+                gateDialog.findViewById(R.id.btnDialogJoin2)
+        };
+        btnDialogUnlock = gateDialog.findViewById(R.id.btnDialogUnlock);
+        btnDialogExit = gateDialog.findViewById(R.id.btnDialogExit);
+
+        startTitleBlinkAnimation();
+        updateUnlockButtonState();
+
+        for (int i = 0; i < joinButtons.length; i++) {
+            final int idx = i;
+            if (joinButtons[idx] != null) {
+                joinButtons[idx].setOnClickListener(v -> openTelegramChannel(idx));
+            }
+        }
+
+        btnDialogUnlock.setOnClickListener(v -> {
+            int missing = firstUnjoinedIndex();
+            if (missing == -1) {
+                unlockAndLoadApp();
+            } else {
+                Toast.makeText(MainActivity.this, "Please join Telegram Channel " + (missing + 1) + " first!", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        btnDialogExit.setOnClickListener(v -> {
+            dismissGateDialog();
+            finishAffinity();
+        });
+
+        gateDialog.setOnKeyListener((DialogInterface dialog, int keyCode, KeyEvent event) -> {
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                dismissGateDialog();
+                finishAffinity();
+                return true;
+            }
+            return false;
+        });
+
+        gateDialog.show();
+    }
+
+    private int firstUnjoinedIndex() {
+        for (int i = 0; i < hasClickedJoin.length; i++) {
+            if (!hasClickedJoin[i]) return i;
+        }
+        return -1;
+    }
+
+    private void startTitleBlinkAnimation() {
+        if (tvDialogTitle == null) return;
+        tvDialogTitle.clearAnimation();
+        AlphaAnimation blink = new AlphaAnimation(1.0f, 0.15f);
+        blink.setDuration(550);
+        blink.setRepeatMode(Animation.REVERSE);
+        blink.setRepeatCount(Animation.INFINITE);
+        tvDialogTitle.startAnimation(blink);
+    }
+
+    private void dismissGateDialog() {
+        if (tvDialogTitle != null) {
+            tvDialogTitle.clearAnimation();
+        }
+        if (gateDialog != null && gateDialog.isShowing()) {
+            try {
+                gateDialog.dismiss();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void updateUnlockButtonState() {
+        if (btnDialogUnlock == null) return;
+        boolean ready = firstUnjoinedIndex() == -1;
+        btnDialogUnlock.setAlpha(ready ? 1.0f : 0.45f);
+        btnDialogUnlock.setText(ready ? "Unlock App Now" : "I Have Joined Both (Unlock)");
+    }
+
+    private void openTelegramChannel(int idx) {
+        if (idx < 0 || idx >= TELEGRAM_CHANNEL_URLS.length) return;
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(TELEGRAM_CHANNEL_URLS[idx]));
+            startActivity(intent);
+            hasClickedJoin[idx] = true;
+            if (joinButtons != null && joinButtons[idx] != null) {
+                joinButtons[idx].setText("Channel " + (idx + 1) + " Opened");
+            }
+            updateUnlockButtonState();
+        } catch (Exception e) {
+            Toast.makeText(this, "Install Telegram or browser to join channel!", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void unlockAndLoadApp() {
+        if (firstUnjoinedIndex() != -1) {
+            return;
+        }
+        isUnlocked = true;
+        dismissGateDialog();
+        enableFullscreen();
+        if (lockOverlay != null) {
+            lockOverlay.setVisibility(View.GONE);
+        }
+        if (webView != null) {
+            webView.setVisibility(View.VISIBLE);
+            webView.loadUrl(TARGET_URL);
+        }
     }
 
     @Override
@@ -350,7 +518,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean handleUrl(WebView view, String url) {
-        if (url == null || url.isEmpty() || isKnownRogueAdUrl(url)) {
+        if (!isUnlocked || url == null || url.isEmpty() || isKnownRogueAdUrl(url)) {
             return true;
         }
         String lower = url.toLowerCase(Locale.ROOT);
@@ -394,7 +562,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void runKingKeyScript() {
-        if (webView == null) return;
+        if (!isUnlocked || webView == null) return;
         webView.evaluateJavascript(KINGKEY_LOGO_LOADER, null);
     }
 
@@ -412,11 +580,17 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         cancelPendingInject();
         handler.removeCallbacksAndMessages(null);
+        dismissGateDialog();
         super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
+        if (!isUnlocked) {
+            dismissGateDialog();
+            finishAffinity();
+            return;
+        }
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
             return;
